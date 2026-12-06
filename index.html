@@ -1,0 +1,1434 @@
+<!--
+  単語テスト
+  XLSXを読み込んでフラッシュカード・4択クイズ・一覧表示ができる
+  ブラウザに保存され、次回以降ファイルなしで使える
+  ファイルごとに独立してテストできる
+-->
+
+<!-- version 1.0.0 (2026-06-19,claude) 基本的な機能の実装 -->
+<!-- version 2.0.0 (2026-06-29,claude) つづり、タイムアタック実装-->
+<!-- version 3.0.0 (2026-06-30,claude) 苦手単語モードとキーボード操作可能に -->
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>単語テスト</title>
+<script>
+  // 描画前にテーマを適用して、読み込み時のちらつきを防ぐ
+  try { const t = localStorage.getItem('vq_theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch(e) {}
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #fff; --bg2: #f3f7fc; --bg3: #e5edf7;
+  --text: #101c30; --text2: #384c67; --text3: #536782;
+  --border: rgba(0,0,0,0.12); --border2: rgba(0,0,0,0.22);
+  --accent: #1755b5; --accent-bg: #e5efff;
+  --radius: 8px; --radius-lg: 12px;
+  color-scheme: light;
+}
+/* テーマ: data-theme 未指定なら端末の設定に従う。light / dark を指定すると固定 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0c0f; --bg2: #141b27; --bg3: #202b3d;
+    --text: #f2f6ff; --text2: #c0cee1; --text3: #a2b4cd;
+    --border: rgba(255,255,255,0.12); --border2: rgba(255,255,255,0.22);
+    --accent: #8dbdff; --accent-bg: #122d52;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b0c0f; --bg2: #141b27; --bg3: #202b3d;
+  --text: #f2f6ff; --text2: #c0cee1; --text3: #a2b4cd;
+  --border: rgba(255,255,255,0.12); --border2: rgba(255,255,255,0.22);
+  --accent: #8dbdff; --accent-bg: #122d52;
+  color-scheme: dark;
+}
+.topbar { margin-bottom: 0.75rem; }
+.theme-btn { font-size: 12px; padding: 4px 12px; color: var(--text2); }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 1.5rem 1rem; }
+.container { max-width: 640px; margin: 0 auto; min-height: calc(100vh - 3rem); min-height: calc(100dvh - 3rem); display: flex; flex-direction: column; }
+button { font-family: inherit; font-size: 13px; padding: 7px 16px; border-radius: var(--radius); border: 0.5px solid var(--border2); background: transparent; cursor: pointer; color: var(--text); transition: background 0.1s, transform 0.05s; }
+button:hover { background: var(--bg2); }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+button:active { transform: scale(0.97); }
+select { font-size: 13px; padding: 5px 10px; border-radius: var(--radius); border: 0.5px solid var(--border2); background: var(--bg); color: var(--text); cursor: pointer; }
+.page { display: none; }
+.page.active { display: block; }
+
+/* ホーム */
+#page-home.active { display: flex; flex: 1; flex-direction: column; }
+.home-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 1.75rem; }
+.home-header h1 { font-size: 28px; font-weight: 700; }
+.home-primary { min-height: 40px; padding: 8px 14px; background: var(--accent); color: var(--bg); border: 1px solid transparent; font-weight: 600; }
+.home-primary:hover { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
+.home-empty { background: var(--bg2); border: 1px dashed var(--border2); border-radius: var(--radius-lg); padding: 1.25rem; font-size: 14px; color: var(--text2); line-height: 1.6; }
+.home-footer { margin-top: auto; padding-top: 1.25rem; }
+.format-help { font-size: 14px; color: var(--text2); background: var(--bg2); border-radius: var(--radius); padding: 10px 14px; }
+.format-help summary { cursor: pointer; font-weight: 500; color: var(--text); }
+.format-help p { margin: 8px 0; line-height: 1.6; }
+.format-table { border-collapse: collapse; margin-bottom: 10px; background: var(--bg); font-size: 12px; }
+.format-table th, .format-table td { border: 0.5px solid var(--border2); padding: 4px 10px; text-align: left; }
+.format-table th { font-weight: 500; color: var(--text); }
+.decks-header { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
+.deck-grid { display: grid; gap: 10px; }
+.deck-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 20px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 1rem; }
+.deck-name { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.deck-meta { font-size: 13px; color: var(--text2); margin: 4px 0 10px; }
+.deck-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.deck-actions button { min-height: 40px; }
+.deck-actions .deck-manage { border-color: transparent; color: var(--text2); padding-inline: 6px; }
+.deck-actions .deck-manage:hover { background: var(--bg3); color: var(--text); }
+
+/* モード選択画面 */
+.select-header { display: flex; align-items: center; gap: 10px; margin-bottom: 2rem; }
+.select-deck-name { font-size: 16px; font-weight: 500; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 1.5rem; }
+.mode-card { text-align: left; background: var(--bg); border: 0.5px solid var(--border); border-radius: var(--radius-lg); padding: 1rem 1.1rem; cursor: pointer; display: flex; align-items: flex-start; gap: 1rem; transition: border-color 0.15s, background 0.15s; }
+.mode-card:disabled { opacity: 0.45; cursor: default; }
+.mode-card:not(:disabled):hover { background: var(--bg2); border-color: var(--border2); }
+.mode-card-icon { font-size: 28px; flex-shrink: 0; }
+.mode-card-body { flex: 1; }
+.mode-card-title { display: block; font-size: 15px; font-weight: 500; color: var(--text); margin-bottom: 3px; }
+.mode-card-desc { display: block; font-size: 12px; color: var(--text2); line-height: 1.5; }
+.select-unit-row { display: flex; gap: 8px; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; }
+.select-unit-row label { font-size: 13px; color: var(--text2); }
+/* 再開カード */
+.resume-card { background: var(--bg); border: 1.5px solid var(--accent); border-radius: var(--radius-lg); padding: 1.1rem 1.5rem; display: flex; align-items: center; gap: 1rem; transition: background 0.15s; margin-bottom: 1rem; }
+.resume-card:focus-within, .resume-card:hover { background: var(--accent-bg); }
+.resume-card-body { flex: 1; border: 0; padding: 0; text-align: left; }
+.resume-card-title { display: block; font-size: 15px; font-weight: 500; color: var(--accent); margin-bottom: 3px; }
+.resume-card-desc { font-size: 12px; color: var(--text2); }
+.resume-card-discard { font-size: 12px; padding: 4px 10px; border-radius: var(--radius); border: 0.5px solid var(--border2); background: transparent; cursor: pointer; color: var(--text3); flex-shrink: 0; }
+.resume-card-discard:hover { color: var(--text2); border-color: var(--text2); background: var(--bg3); }
+.deck-progress-bar { height: 6px; background: var(--bg3); border-radius: 3px; overflow: hidden; margin-top: 5px; }
+.deck-progress-fill { height: 100%; border-radius: 3px; transition: width 0.4s; background: var(--accent); }
+.deck-progress-label { font-size: 13px; color: var(--text2); display: flex; justify-content: space-between; gap: 8px; }
+
+/* テスト画面 */
+.test-header { display: flex; align-items: center; gap: 10px; margin-bottom: 1rem; }
+.test-title-wrap { flex: 1; min-width: 0; }
+.test-title { font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-mode-label { font-size: 12px; color: var(--text2); }
+.settings-btn.open { background: var(--bg2); }
+.settings-panel { background: var(--bg2); border-radius: var(--radius-lg); padding: 12px; margin-bottom: 1rem; }
+.settings-panel .mode-tabs { margin-bottom: 0; }
+.settings-panel .tab.active { background: var(--bg); }
+.filters { display: flex; gap: 8px; margin-bottom: 0.75rem; flex-wrap: wrap; align-items: center; }
+.filters label { font-size: 13px; color: var(--text2); }
+.mode-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 1.25rem; }
+.mode-tabs .tab { white-space: nowrap; }
+.tab { font-size: 13px; padding: 6px 16px; border-radius: var(--radius); border: 0.5px solid var(--border2); background: transparent; cursor: pointer; color: var(--text2); }
+.tab.active { background: var(--bg2); color: var(--text); font-weight: 500; }
+.progress-wrap { margin-bottom: 1.25rem; }
+.progress-bar { height: 4px; background: var(--bg2); border-radius: 2px; overflow: hidden; }
+.progress-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.3s; }
+.progress-row { display: flex; justify-content: space-between; font-size: 13px; color: var(--text2); margin-top: 6px; }
+.score { display: flex; gap: 12px; font-weight: 500; }
+.score-ok { color: var(--accent); }
+.score-ng { color: var(--text2); }
+.card-wrap { perspective: 800px; margin: 0 auto 1.5rem; }
+/* 2つの面を同じマス目に重ね、文字が多いときは高さが伸びるようにする */
+.card { position: relative; width: 100%; display: grid; transform-style: preserve-3d; transition: transform 0.45s ease; cursor: pointer; border-radius: var(--radius-lg); }
+.card.flipped { transform: rotateY(180deg); }
+.face { grid-area: 1 / 1; min-height: 190px; backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: var(--radius-lg); border: 0.5px solid var(--border); background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1.5rem; transition: border-color 0.15s; }
+.face-back { transform: rotateY(180deg); background: var(--bg2); }
+.card-wrap[data-swipe="ok"] .face { border: 2px solid var(--accent); }
+.card-wrap[data-swipe="ng"] .face { border: 2px solid var(--text2); }
+.word { font-size: 28px; font-weight: 500; text-align: center; overflow-wrap: anywhere; }
+.unit-tag { font-size: 11px; color: var(--text3); margin-top: 6px; }
+.hint { font-size: 12px; color: var(--text3); margin-top: 8px; text-align: center; }
+.meaning { font-size: 24px; font-weight: 500; text-align: center; overflow-wrap: anywhere; }
+.speak-btn { font-size: 16px; padding: 2px 8px; margin-top: 8px; border-color: var(--border); line-height: 1.4; }
+.speak-inline { font-size: 13px; padding: 0 6px; margin: 0 0 0 6px; vertical-align: middle; }
+.controls { display: flex; gap: 10px; justify-content: center; margin-bottom: 1.25rem; flex-wrap: wrap; }
+.btn-success { border-color: var(--accent); color: var(--accent); }
+.btn-danger { border-color: var(--text2); color: var(--text2); }
+.quiz-question-wrap { max-width: 500px; margin: 0 auto 1.25rem; text-align: center; }
+.quiz-unit { font-size: 11px; color: var(--text3); margin-bottom: 6px; }
+.quiz-question { font-size: 26px; font-weight: 500; min-height: 48px; overflow-wrap: anywhere; }
+.next-btn { margin-left: 10px; }
+.quiz-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 500px; margin: 0 auto 1rem; }
+.option { padding: 14px 12px; border-radius: var(--radius); border: 0.5px solid var(--border2); background: var(--bg); cursor: pointer; font-size: 15px; font-family: inherit; text-align: center; color: var(--text); transition: background 0.15s; }
+.option:hover { background: var(--bg2); }
+.option.correct { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+.option.wrong { border-color: var(--text2); background: var(--bg3); color: var(--text2); }
+.option.correct::after { content: "\2713"; margin-inline-start: 0.4em; font-weight: 700; }
+.option.wrong::after { content: "\2717"; margin-inline-start: 0.4em; font-weight: 700; }
+.quiz-feedback { text-align: center; min-height: 28px; font-size: 14px; margin-bottom: 0.5rem; }
+
+/* 一覧モード */
+.list-filters { display: flex; gap: 8px; margin-bottom: 1rem; flex-wrap: wrap; align-items: center; }
+.list-filters label { font-size: 13px; color: var(--text2); }
+.list-search { font-size: 13px; padding: 5px 10px; border-radius: var(--radius); border: 0.5px solid var(--border2); background: var(--bg); color: var(--text); width: 160px; }
+.word-table { width: 100%; border-collapse: collapse; }
+.word-table th { font-size: 11px; font-weight: 500; color: var(--text2); text-align: left; padding: 6px 10px; border-bottom: 0.5px solid var(--border2); }
+.word-table td { font-size: 14px; padding: 9px 10px; border-bottom: 0.5px solid var(--border); vertical-align: middle; }
+.word-table tr:last-child td { border-bottom: none; }
+.word-table tr:hover td { background: var(--bg2); }
+.word-en { font-weight: 500; color: var(--text); }
+.word-ja { color: var(--text2); }
+.word-unit-col { font-size: 11px; color: var(--text3); white-space: nowrap; }
+.mastered-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 4px; vertical-align: middle; }
+.list-count { font-size: 12px; color: var(--text3); margin-bottom: 8px; }
+
+/* タイマーモード */
+.timer-ring-wrap { display: flex; justify-content: center; margin-bottom: 0.5rem; }
+.timer-svg { transform: rotate(-90deg); }
+.timer-track { fill: none; stroke: var(--bg3); stroke-width: 5; }
+.timer-bar  { fill: none; stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset 0.1s linear, stroke 0.3s; }
+.timer-label { font-size: 22px; font-weight: 500; fill: var(--text); dominant-baseline: middle; text-anchor: middle; }
+.timer-card-question { text-align: center; font-size: 28px; font-weight: 500; margin-bottom: 6px; min-height: 44px; overflow-wrap: anywhere; }
+.timer-card-unit { text-align: center; font-size: 11px; color: var(--text3); margin-bottom: 1.5rem; }
+.timer-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 500px; margin: 0 auto 1rem; }
+.timer-feedback { text-align: center; min-height: 28px; font-size: 14px; margin-bottom: 0.5rem; }
+.timeout-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; z-index: 100; }
+.timeout-box { background: var(--bg); border-radius: var(--radius-lg); padding: 2rem; text-align: center; max-width: 320px; width: 90%; }
+.timeout-word { font-size: 26px; font-weight: 500; margin-bottom: 6px; }
+.timeout-answer { font-size: 20px; color: var(--text2); margin-bottom: 1.5rem; }
+
+/* 綴り入力モード */
+.spell-question { text-align: center; font-size: 26px; font-weight: 500; margin-bottom: 8px; min-height: 44px; overflow-wrap: anywhere; }
+.spell-unit-tag { text-align: center; font-size: 11px; color: var(--text3); margin-bottom: 0.5rem; }
+.spell-hint { font-size: 15px; letter-spacing: 6px; text-align: center; color: var(--text2); font-family: monospace; margin-bottom: 1.25rem; min-height: 28px; }
+.spell-input-wrap { display: flex; gap: 8px; max-width: 400px; margin: 0 auto 1rem; }
+.spell-input { flex: 1; font-size: 18px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--border2); background: var(--bg); color: var(--text); font-family: monospace; letter-spacing: 2px; }
+.spell-input:focus { outline: none; border-color: var(--accent); }
+.spell-input.correct-anim { border-color: var(--accent); background: var(--accent-bg); }
+.spell-input.wrong-anim  { border-color: var(--text2);   background: var(--bg3); }
+.spell-feedback { text-align: center; min-height: 26px; font-size: 14px; margin-bottom: 0.75rem; }
+.spell-hint-btn { font-size: 12px; padding: 4px 12px; }
+.spell-answer-row { text-align: center; min-height: 0; }
+
+/* 結果画面 */
+.result-panel { text-align: center; }
+.result-pct { font-size: 48px; font-weight: 600; line-height: 1.1; margin: 0.5rem 0 0.25rem; }
+.result-sub { font-size: 13px; color: var(--text2); margin-bottom: 1.25rem; }
+.result-sub span { margin: 0 6px; }
+.result-actions { display: flex; flex-direction: column; gap: 8px; max-width: 320px; margin: 0 auto 1.5rem; }
+.result-actions button { padding: 10px 16px; font-size: 14px; }
+.result-missed-title { font-size: 13px; font-weight: 500; color: var(--text2); text-align: left; margin-bottom: 6px; }
+.result-panel .word-table { text-align: left; }
+
+/* スマホ・タブレット */
+button, .option, .card, .mode-card { touch-action: manipulation; } /* ダブルタップ拡大を防ぐ */
+.hint-touch { display: none; }
+@media (hover: none) {
+  /* タッチ端末ではキーボード操作の説明を出さない */
+  .hint-kbd { display: none; }
+  .hint-touch { display: inline; }
+}
+@media (max-width: 480px) {
+  .home-header h1 { font-size: 24px; }
+  .deck-card { grid-template-columns: minmax(0, 1fr); }
+  /* iPhone で入力欄をタップしたときに画面が拡大されないよう 16px 以上にする */
+  select, .list-search { font-size: 16px; }
+  .tab { padding: 6px 12px; }
+  .mode-card { padding: 0.85rem 0.9rem; }
+  .mode-card-title { font-size: 14px; }
+  .mode-card-desc { font-size: 11px; }
+  .word-table td { padding: 8px 6px; }
+  .word-table th { padding: 6px; }
+}
+
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="topbar">
+    <button class="theme-btn" id="theme-btn" onclick="cycleTheme()" title="テーマを切り替え"></button>
+  </div>
+
+  <!-- ホーム画面 -->
+  <div class="page active" id="page-home">
+    <input type="file" id="file-input" accept=".xlsx" hidden multiple>
+    <header class="home-header">
+      <h1>単語テスト</h1>
+      <button class="home-primary" id="add-deck-btn" onclick="document.getElementById('file-input').click()">＋ ファイルを追加</button>
+    </header>
+    <section aria-labelledby="decks-heading">
+      <h2 class="decks-header" id="decks-heading">単語帳</h2>
+      <p class="home-empty" id="decks-empty">単語帳がまだありません。「ファイルを追加」から XLSX を選ぶと、このブラウザに保存されます。</p>
+      <div class="deck-grid" id="deck-grid"></div>
+    </section>
+    <footer class="home-footer">
+      <details class="format-help" id="format-help">
+        <summary>XLSX の形式と見本ファイル</summary>
+        <p>1枚目のシートの1行目に、次の3つの見出しを入れてください。2行目から単語を1行ずつ書きます。Unit は空欄でもかまいません。</p>
+        <table class="format-table">
+          <tr><th>Unit</th><th>英単語</th><th>日本語の意味</th></tr>
+          <tr><td>1</td><td>apple</td><td>りんご</td></tr>
+          <tr><td>1</td><td>run</td><td>走る</td></tr>
+        </table>
+        <button onclick="downloadTemplate()">📄 見本ファイルをダウンロード</button>
+      </details>
+    </footer>
+  </div>
+
+  <!-- モード選択画面 -->
+  <div class="page" id="page-select">
+    <div class="select-header">
+      <button onclick="goHome()">← 戻る</button>
+      <div class="select-deck-name" id="select-deck-name"></div>
+    </div>
+    <div class="select-unit-row">
+      <label>Unit:</label>
+      <select id="select-unit-filter"><option value="">すべて</option></select>
+      <label style="margin-left:6px;">方向:</label>
+      <select id="select-dir-filter">
+        <option value="en-ja">英 → 日</option>
+        <option value="ja-en">日 → 英</option>
+      </select>
+      <label style="margin-left:6px;">順序:</label>
+      <select id="select-order-filter">
+        <option value="seq">順番</option>
+        <option value="random">ランダム</option>
+      </select>
+    </div>
+    <!-- 再開カード（保存済みセッションがあるとき表示） -->
+    <div id="resume-area" style="display:none;">
+      <div class="resume-card">
+        <button class="resume-card-body" onclick="resumeSession()" aria-describedby="resume-desc">
+          <span class="resume-card-title">▶ 前回の続きから再開</span>
+          <span class="resume-card-desc" id="resume-desc"></span>
+        </button>
+        <button class="resume-card-discard" onclick="discardSavedSession()">破棄</button>
+      </div>
+    </div>
+    <div class="mode-cards">
+      <button class="mode-card" onclick="startMode('flash')">
+        <span class="mode-card-body">
+          <span class="mode-card-title">フラッシュカード</span>
+          <span class="mode-card-desc">カードをめくって意味を確認。自分で正解・不正解を判断します</span>
+        </span>
+      </button>
+      <button class="mode-card" onclick="startMode('quiz')">
+        <span class="mode-card-body">
+          <span class="mode-card-title">4択クイズ</span>
+          <span class="mode-card-desc">4つの選択肢から正解を選びます。</span>
+        </span>
+      </button>
+      <button class="mode-card" onclick="startMode('list')">
+        <span class="mode-card-body">
+          <span class="mode-card-title">一覧</span>
+          <span class="mode-card-desc">単語と意味を一覧表示。検索や絞り込みができます</span>
+        </span>
+      </button>
+      <button class="mode-card" onclick="startMode('timer')">
+        <span class="mode-card-body">
+          <span class="mode-card-title">タイムアタック</span>
+          <span class="mode-card-desc">5秒以内に4択から正解を選びます。時間切れは不正解になります</span>
+        </span>
+      </button>
+      <button class="mode-card" onclick="startMode('spell')">
+        <span class="mode-card-body">
+          <span class="mode-card-title">綴り入力</span>
+          <span class="mode-card-desc">意味を見て英単語を入力します。最初の文字など少しヒントあり</span>
+        </span>
+      </button>
+      <button class="mode-card" id="wrong-mode-card" onclick="startMode('wrong')">
+        <span class="mode-card-body">
+          <span class="mode-card-title">⚠️ 苦手単語モード</span>
+          <span class="mode-card-desc" id="wrong-mode-desc">不正解した単語だけを集めて出題します</span>
+        </span>
+      </button>
+    </div>
+  </div>
+
+  <!-- テスト画面 -->
+  <div class="page" id="page-test" tabindex="-1">
+    <div class="test-header">
+      <button onclick="backToSelect()">← 戻る</button>
+      <div class="test-title-wrap">
+        <div class="test-title" id="test-title"></div>
+        <div class="test-mode-label" id="test-mode-label"></div>
+      </div>
+      <button class="settings-btn" id="settings-btn" onclick="toggleSettings()">⚙ 設定</button>
+    </div>
+    <!-- Unit・方向・順序とモード切り替えは「設定」の中にしまう -->
+    <div class="settings-panel" id="settings-panel" style="display:none;">
+    <div class="filters">
+      <label>Unit:</label>
+      <select id="unit-filter"><option value="">すべて</option></select>
+      <span id="test-filters">
+        <label style="margin-left:6px;">方向:</label>
+        <select id="dir-filter">
+          <option value="en-ja">英 → 日</option>
+          <option value="ja-en">日 → 英</option>
+        </select>
+        <label style="margin-left:6px;">順序:</label>
+        <select id="order-filter">
+          <option value="seq">順番</option>
+          <option value="random">ランダム</option>
+        </select>
+      </span>
+    </div>
+    <div class="mode-tabs">
+      <button class="tab active" id="tab-flash" onclick="setMode('flash')">フラッシュカード</button>
+      <button class="tab" id="tab-quiz" onclick="setMode('quiz')">4択クイズ</button>
+      <button class="tab" id="tab-timer" onclick="setMode('timer')">タイムアタック</button>
+      <button class="tab" id="tab-spell" onclick="setMode('spell')">綴り入力</button>
+      <button class="tab" id="tab-wrong" onclick="setMode('wrong')">⚠️ 苦手</button>
+      <button class="tab" id="tab-list" onclick="setMode('list')">一覧</button>
+    </div>
+    </div>
+    <div class="progress-wrap" id="progress-wrap">
+      <div class="progress-bar"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
+      <div class="progress-row">
+        <span id="progress-label">0 / 0</span>
+        <span class="score"><span class="score-ok" id="stat-correct">✓ 0</span><span class="score-ng" id="stat-wrong">✗ 0</span></span>
+      </div>
+    </div>
+
+    <!-- フラッシュカード -->
+    <div id="mode-flash">
+      <div class="card-wrap">
+        <div class="card" id="flash-card" onclick="flipCard()">
+          <div class="face">
+            <div class="word" id="flash-front">-</div>
+            <button class="speak-btn" id="speak-front" onclick="event.stopPropagation(); speak(this.dataset.say)" title="発音を聞く" style="display:none;">🔊</button>
+            <div class="unit-tag" id="flash-unit"></div>
+            <div class="hint"><span class="hint-kbd">クリック / Space で答えを見る &nbsp;·&nbsp; ← 不正解 &nbsp; → 正解 &nbsp; ↓ スキップ</span><span class="hint-touch">タップで答えを見る &nbsp;·&nbsp; 右へスワイプで正解、左で不正解</span></div>
+          </div>
+          <div class="face face-back">
+            <div class="meaning" id="flash-back">-</div>
+            <button class="speak-btn" id="speak-back" onclick="event.stopPropagation(); speak(this.dataset.say)" title="発音を聞く" style="display:none;">🔊</button>
+          </div>
+        </div>
+      </div>
+      <div class="controls">
+        <button onclick="flipCard()">カードをめくる</button>
+        <button class="btn-danger" onclick="markAnswer(false)">✗ 不正解</button>
+        <button onclick="skipCard()">→ スキップ</button>
+        <button class="btn-success" onclick="markAnswer(true)">✓ 正解</button>
+      </div>
+    </div>
+
+    <!-- 4択クイズ -->
+    <div id="mode-quiz" style="display:none;">
+      <div class="quiz-question-wrap">
+        <div class="quiz-unit" id="quiz-unit-tag"></div>
+        <div class="quiz-question" id="quiz-question">-</div>
+        <button class="speak-btn" id="speak-quiz" onclick="speak(this.dataset.say)" title="発音を聞く" style="display:none;">🔊</button>
+      </div>
+      <div class="quiz-options" id="quiz-options"></div>
+      <div class="quiz-feedback" id="quiz-feedback"></div>
+    </div>
+
+    <!-- タイムアタック -->
+    <div id="mode-timer" style="display:none;">
+      <div class="timer-ring-wrap">
+        <svg class="timer-svg" width="80" height="80" viewBox="0 0 80 80">
+          <circle class="timer-track" cx="40" cy="40" r="34"/>
+          <circle class="timer-bar" id="timer-bar" cx="40" cy="40" r="34"
+            stroke-dasharray="213.6" stroke-dashoffset="0" stroke="var(--accent)"/>
+          <text class="timer-label" id="timer-label" x="40" y="40" transform="rotate(90,40,40)">5</text>
+        </svg>
+      </div>
+      <div class="timer-card-question" id="timer-question">-</div>
+      <div class="spell-answer-row"><button class="speak-btn" id="speak-timer" onclick="speak(this.dataset.say)" title="発音を聞く" style="display:none;">🔊</button></div>
+      <div class="timer-card-unit" id="timer-unit-tag"></div>
+      <div class="timer-options" id="timer-options"></div>
+      <div class="timer-feedback" id="timer-feedback"></div>
+    </div>
+    <div id="timeout-overlay" class="timeout-overlay" style="display:none;">
+      <div class="timeout-box">
+        <div style="font-size:32px;margin-bottom:0.5rem;">⏰</div>
+        <div style="font-size:14px;color:var(--text2);margin-bottom:0.5rem;">時間切れ！</div>
+        <div class="timeout-word" id="timeout-word"></div>
+        <div class="timeout-answer" id="timeout-answer"></div>
+        <button onclick="dismissTimeout()">次へ →</button>
+      </div>
+    </div>
+
+    <!-- 綴り入力 -->
+    <div id="mode-spell" style="display:none;">
+      <div class="spell-question" id="spell-question">-</div>
+      <div class="spell-unit-tag" id="spell-unit-tag"></div>
+      <div class="spell-hint" id="spell-hint"></div>
+      <div class="spell-input-wrap">
+        <input class="spell-input" id="spell-input" type="text" autocomplete="off"
+          autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"
+          placeholder="英単語を入力..." oninput="onSpellInput()" onkeydown="onSpellKey(event)">
+        <button class="spell-hint-btn" onclick="revealMoreHint()">ヒント+</button>
+      </div>
+      <div class="spell-feedback" id="spell-feedback" role="status"></div>
+      <div class="spell-answer-row"><button class="speak-btn" id="speak-spell" onclick="speak(this.dataset.say)" title="発音を聞く" style="display:none;">🔊</button></div>
+      <div class="controls" style="margin-bottom:0;">
+        <button id="spell-check-btn" class="btn-success" onclick="checkSpell()">✓ 答え合わせ</button>
+        <button id="spell-retry-btn" style="display:none;" onclick="retrySpell()">↩ もう一度</button>
+        <button onclick="skipSpell()">→ スキップ</button>
+      </div>
+    </div>
+
+    <!-- 一覧 -->
+    <div id="mode-list" style="display:none;">
+      <div class="list-filters">
+        <input class="list-search" type="text" id="list-search" placeholder="単語を検索..." oninput="renderList()">
+        <label style="margin-left:4px;">
+          <input type="checkbox" id="list-mastered-only" onchange="renderList()"> 未習得のみ
+        </label>
+      </div>
+      <div class="list-count" id="list-count"></div>
+      <table class="word-table">
+        <thead><tr><th>英単語</th><th>日本語の意味</th><th>Unit</th><th>不正解</th></tr></thead>
+        <tbody id="list-body"></tbody>
+      </table>
+    </div>
+
+    <!-- 結果画面（最後の問題が終わったら表示） -->
+    <div class="result-panel" id="result-panel" style="display:none;">
+      <div style="font-size:14px;color:var(--text2);">結果</div>
+      <div class="result-pct" id="result-pct"></div>
+      <div class="result-sub" id="result-sub"></div>
+      <div class="result-actions">
+        <button class="btn-danger" id="result-retry-missed" onclick="retryMissed()">間違えた単語だけもう一度</button>
+        <button onclick="setMode(mode)">↺ 最初からもう一度</button>
+        <button onclick="backToSelect()">モード選択へ戻る</button>
+      </div>
+      <div id="result-missed"></div>
+    </div>
+
+    <div class="controls" id="test-controls" style="margin-top:0.25rem;">
+      <button onclick="setMode(mode)">↺ リセット</button>
+      <button onclick="saveAndQuit()" id="save-quit-btn" aria-keyshortcuts="Control+Shift+S Meta+Shift+S">💾 中断して保存</button>
+      <span class="hint hint-kbd">Ctrl / &#8984; + Shift + S</span>
+    </div>
+  </div>
+
+</div>
+<script>
+/* ---- ストレージ ---- */
+function store() { try { return JSON.parse(localStorage.getItem('vq_store2') || '{}'); } catch(e) { return {}; } }
+function saveStore(s) { try { localStorage.setItem('vq_store2', JSON.stringify(s)); return true; } catch(e) { return false; } }
+function saveDeck(name, words) { const s = store(); s[name] = { words, saved: Date.now(), mastered: s[name]?.mastered || {}, wrongWords: s[name]?.wrongWords || {} }; saveStore(s); }
+function deleteDeck(name) { const s = store(); delete s[name]; saveStore(s); renderDecks(); }
+
+function getMastered(name) { const s = store(); return s[name]?.mastered || {}; }
+function saveMastered(name, mastered) { const s = store(); if (s[name]) { s[name].mastered = mastered; saveStore(s); } }
+function getWrongWords(name) { const s = store(); return s[name]?.wrongWords || {}; }
+function saveWrongWords(name, ww) { const s = store(); if (s[name]) { s[name].wrongWords = ww; saveStore(s); } }
+function getSavedSession(name) { const s = store(); return s[name]?.savedSession || null; }
+function saveSession(name, snap) { const s = store(); if (s[name]) { s[name].savedSession = snap; return saveStore(s); } return false; }
+function clearSavedSession(name) { const s = store(); if (s[name]) { delete s[name].savedSession; saveStore(s); } }
+
+/* ---- テーマ（自動 → ライト → ダーク の順に切り替え） ---- */
+const THEMES = { auto: '🌓 自動', light: '☀️ ライト', dark: '🌙 ダーク' };
+function currentTheme() { return document.documentElement.dataset.theme || 'auto'; }
+function applyTheme(t) {
+  if (t === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('vq_theme', t); } catch(e) {}
+  document.getElementById('theme-btn').textContent = THEMES[t];
+}
+function cycleTheme() {
+  const order = ['auto', 'light', 'dark'];
+  applyTheme(order[(order.indexOf(currentTheme()) + 1) % order.length]);
+}
+document.getElementById('theme-btn').textContent = THEMES[currentTheme()];
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* ---- ホーム ---- */
+function renderDecks() {
+  const s = store();
+  const keys = Object.keys(s);
+  const grid = document.getElementById('deck-grid');
+  document.getElementById('decks-empty').hidden = keys.length > 0;
+  grid.innerHTML = keys.map(k => {
+    const d = new Date(s[k].saved).toLocaleDateString('ja-JP');
+    const total = s[k].words.length;
+    const masteredCount = Object.keys(s[k].mastered || {}).length;
+    const pct = total ? Math.round(masteredCount / total * 100) : 0;
+    return `<article class="deck-card" data-name="${esc(k)}">
+      <div>
+        <h3 class="deck-name">${esc(k)}</h3>
+        <p class="deck-meta">${total}単語 · 追加日 ${d}</p>
+        <div class="deck-progress-label"><span>習得済み ${masteredCount} / ${total}</span><span>${pct}%</span></div>
+        <div class="deck-progress-bar" aria-hidden="true"><div class="deck-progress-fill" style="width:${pct}%"></div></div>
+      </div>
+      <div class="deck-actions">
+        <button class="home-primary" onclick="openDeck(deckNameOf(this))" aria-label="テスト開始（${esc(k)}）">テスト開始</button>
+        <button class="deck-manage" onclick="resetProgress(deckNameOf(this))" aria-label="${esc(k)}の進捗をリセット">進捗リセット</button>
+        <button class="deck-manage" onclick="confirmDeleteDeck(deckNameOf(this))" aria-label="${esc(k)}を削除">削除</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+// デッキ名はJSの文字列に埋め込まず data-name 経由で受け取る（' などを含む名前対策）
+function deckNameOf(el) { return el.closest('.deck-card').dataset.name; }
+function resetProgress(name) {
+  if (!confirm(`「${name}」の進捗をリセットしますか？`)) return;
+  const s = store();
+  if (s[name]) { s[name].mastered = {}; saveStore(s); renderDecks(); }
+}
+function confirmDeleteDeck(name) {
+  if (confirm(`「${name}」を削除しますか？`)) deleteDeck(name);
+}
+
+/* ---- ファイル読み込み ---- */
+document.getElementById('file-input').addEventListener('change', function(e) {
+  const files = Array.from(e.target.files);
+  if (!files.length) return;
+  // 失敗したファイルも数えて、全ファイル処理後に必ず一覧を更新する
+  let done = 0;
+  const finish = () => { if (++done === files.length) renderDecks(); };
+  files.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = function(ev) {
+      try {
+        const wb = XLSX.read(ev.target.result, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws);
+        const words = rows
+          .filter(r => r['英単語'] && r['日本語の意味'])
+          .map(r => ({ unit: r['Unit'] != null ? String(r['Unit']).trim() : '', en: String(r['英単語']).trim(), ja: String(r['日本語の意味']).trim() }));
+        if (!words.length) { alert(`「${file.name}」から単語データが見つかりませんでした。\n1行目の見出しが「Unit」「英単語」「日本語の意味」になっているか確認してください。`); return; }
+        const name = file.name.replace(/\.xlsx$/i, '');
+        saveDeck(name, words);
+      } catch (err) {
+        alert(`「${file.name}」を読み込めませんでした。XLSXファイルか確認してください。`);
+      } finally {
+        finish();
+      }
+    };
+    reader.onerror = () => { alert(`「${file.name}」を読み込めませんでした。`); finish(); };
+    reader.readAsArrayBuffer(file);
+  });
+  e.target.value = '';
+});
+
+// 見本ファイル（見出し＋例2行）をダウンロード
+function downloadTemplate() {
+  const ws = XLSX.utils.aoa_to_sheet([['Unit', '英単語', '日本語の意味'], ['1', 'apple', 'りんご'], ['1', 'run', '走る']]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '単語');
+  XLSX.writeFile(wb, '単語テスト_見本.xlsx');
+}
+
+/* ---- 発音（ブラウザの読み上げ機能） ---- */
+const canSpeak = 'speechSynthesis' in window;
+function speak(text) {
+  if (!canSpeak || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US'; u.rate = 0.9;
+  speechSynthesis.speak(u);
+}
+// 画面上の🔊ボタンに読み上げる単語を設定する。text が空ならボタンを隠す
+function setSpeak(id, text) {
+  const b = document.getElementById(id);
+  b.dataset.say = text || '';
+  b.style.display = canSpeak && text ? '' : 'none';
+}
+// 表の中に置く🔊ボタン
+function speakBtn(text) {
+  return canSpeak ? `<button class="speak-btn speak-inline" data-say="${esc(text)}" onclick="speak(this.dataset.say)" title="発音を聞く">🔊</button>` : '';
+}
+
+/* ---- テスト状態 ---- */
+let allWords = [], session = [], idx = 0, correct = 0, wrong = 0;
+let missed = []; // このセッションで間違えた（スキップした）単語
+let mode = 'flash', flipped = false, quizAnswered = false;
+let currentDeckName = '', mastered = {}, wrongWords = {};
+const MODE_LABELS = { flash:'フラッシュカード', quiz:'4択クイズ', timer:'タイムアタック', spell:'綴り入力', wrong:'苦手単語', list:'一覧' };
+
+function openDeck(name) {
+  resumedSavedAt = null;
+  const s = store();
+  if (!s[name]) return;
+  allWords = s[name].words;
+  currentDeckName = name;
+  mastered = { ...getMastered(name) };
+  wrongWords = { ...getWrongWords(name) };
+
+  // モード選択画面の初期化
+  document.getElementById('select-deck-name').textContent = name;
+  fillUnitSelect(document.getElementById('select-unit-filter'));
+
+  // 苦手単語モードカードの説明を更新
+  const wwCount = Object.keys(wrongWords).length;
+  const desc = document.getElementById('wrong-mode-desc');
+  const card = document.getElementById('wrong-mode-card');
+  if (wwCount > 0) {
+    desc.textContent = `現在 ${wwCount} 単語が苦手リストにあります`;
+    card.disabled = false;
+  } else {
+    desc.textContent = '苦手単語がまだありません。他のモードで練習しましょう';
+    card.disabled = true;
+  }
+  // 再開カードの表示
+  const snap = getSavedSession(name);
+  const resumeArea = document.getElementById('resume-area');
+  if (snap) {
+    const modeLabel = MODE_LABELS[snap.mode] || snap.mode;
+    const pct = snap.session.length ? Math.round(snap.idx / snap.session.length * 100) : 0;
+    document.getElementById('resume-desc').textContent =
+      `${modeLabel} · ${snap.idx} / ${snap.session.length}問 (${pct}%) · 正解 ${snap.correct} / 不正解 ${snap.wrong}`;
+    resumeArea.style.display = 'block';
+  } else {
+    resumeArea.style.display = 'none';
+  }
+  showPage('page-select');
+}
+
+function startMode(m) {
+  const unit = document.getElementById('select-unit-filter').value;
+  const dir  = document.getElementById('select-dir-filter').value;
+  const ord  = document.getElementById('select-order-filter').value;
+
+  const sel = document.getElementById('unit-filter');
+  fillUnitSelect(sel);
+  sel.value = unit;
+  document.getElementById('dir-filter').value = dir;
+  document.getElementById('order-filter').value = ord;
+
+  document.getElementById('test-title').textContent = currentDeckName;
+  showPage('page-test');
+  setMode(m);
+}
+
+/* ---- 設定パネルの開閉（開閉状態はブラウザに覚えておく） ---- */
+function setSettingsOpen(open) {
+  document.getElementById('settings-panel').style.display = open ? '' : 'none';
+  document.getElementById('settings-btn').classList.toggle('open', open);
+  try { localStorage.setItem('vq_settings_open', open ? '1' : '0'); } catch(e) {}
+}
+function toggleSettings() {
+  setSettingsOpen(document.getElementById('settings-panel').style.display === 'none');
+}
+try { if (localStorage.getItem('vq_settings_open') === '1') setSettingsOpen(true); } catch(e) {}
+
+// Unit の選択肢を作る。数字は数値として並べる（Unit2 → Unit10 の順）
+function fillUnitSelect(sel) {
+  const units = [...new Set(allWords.map(w => w.unit))].filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+  sel.innerHTML = '<option value="">すべて</option>' + units.map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('');
+}
+
+function goHome() { stopTimer(); renderDecks(); showPage('page-home'); }
+function backToSelect() {
+  stopTimer();
+  document.getElementById('timeout-overlay').style.display = 'none';
+  openDeck(currentDeckName); // 苦手単語数・再開カードを更新して選択画面へ
+}
+
+function showPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  const page = document.getElementById(id);
+  page.classList.add('active');
+  if (id === 'page-test') page.focus();
+  else if (id === 'page-select') {
+    const resumeArea = document.getElementById('resume-area');
+    const action = resumeArea.style.display === 'none'
+      ? page.querySelector('.mode-card')
+      : resumeArea.querySelector('.resume-card-body');
+    action.focus();
+  } else if (id === 'page-home') {
+    (page.querySelector('.deck-card .home-primary') || document.getElementById('add-deck-btn')).focus();
+  }
+}
+
+/* ---- セッション ---- */
+function getFiltered() {
+  const unit = document.getElementById('unit-filter').value;
+  let words = unit ? allWords.filter(w => w.unit === unit) : [...allWords];
+  if (document.getElementById('order-filter').value === 'random') words.sort(() => Math.random() - 0.5);
+  return words;
+}
+
+function startSession() {
+  session = getFiltered(); idx = 0; correct = 0; wrong = 0; missed = [];
+  updateStats(); showCard();
+}
+
+// 中断保存用: 通常モードは allWords の位置、苦手モードは単語のコピー
+function toSavedWord(w) { return mode === 'wrong' ? w : allWords.indexOf(w); }
+function fromSavedWords(keys, m) {
+  const pool = m === 'wrong'
+    ? Object.keys(wrongWords).map(en => ({ en, ja: wrongWords[en].ja, unit: wrongWords[en].unit }))
+    : allWords;
+  // 数値は allWords の位置、文字列は以前の形式（en キー）
+  return (keys || [])
+    .map(key => {
+      if (m === 'wrong' && key && typeof key === 'object') return key;
+      if (typeof key === 'number') return allWords[key];
+      return pool.find(w => w.en === key);
+    })
+    .filter(Boolean);
+}
+
+// 表示中のモードで、今の問題（idx）を表示する
+function showCurrent() {
+  if (mode === 'spell') showSpellCard();
+  else if (mode === 'timer') showTimerCard();
+  else if (mode === 'wrong') showWrongCard();
+  else showCard();
+}
+
+/* ---- 結果画面 ---- */
+let resumedSavedAt = null;
+
+function showResult() {
+  stopTimer();
+  if (resumedSavedAt !== null && getSavedSession(currentDeckName)?.savedAt === resumedSavedAt) {
+    clearSavedSession(currentDeckName);
+  }
+  resumedSavedAt = null;
+  ['flash','quiz','timer','spell','list'].forEach(id => { document.getElementById('mode-'+id).style.display = 'none'; });
+  document.getElementById('test-controls').style.display = 'none';
+  document.getElementById('result-panel').style.display = 'block';
+  const answered = correct + wrong;
+  const skipped = Math.max(0, session.length - answered);
+  document.getElementById('result-pct').textContent = answered ? Math.round(correct / answered * 100) + '%' : '—';
+  document.getElementById('result-sub').innerHTML =
+    `<span>全 ${session.length}問</span><span class="score-ok">✓ 正解 ${correct}</span><span class="score-ng">✗ 不正解 ${wrong}</span>` +
+    (skipped ? `<span>スキップ ${skipped}</span>` : '');
+  document.getElementById('result-retry-missed').style.display = missed.length ? '' : 'none';
+  document.getElementById('result-missed').innerHTML = missed.length ? `
+    <div class="result-missed-title">間違えた単語（${missed.length}）</div>
+    <table class="word-table"><tbody>${missed.map(w => `<tr>
+      <td class="word-en">${esc(w.en)}${speakBtn(w.en)}</td>
+      <td class="word-ja">${esc(w.ja)}</td>
+    </tr>`).join('')}</tbody></table>` : '<div style="font-size:14px;color:var(--accent);">全問正解です 🎉</div>';
+  document.querySelector('#result-panel button:not([style*="none"])').focus();
+}
+
+function retryMissed() {
+  const words = [...missed];
+  setModeUI(mode);
+  session = words; idx = 0; correct = 0; wrong = 0; missed = [];
+  updateStats(); showCurrent();
+}
+
+function saveAndQuit() {
+  if (mode === 'list') { showPage('page-select'); return; }
+  // 最後まで終わっているセッションは保存しない
+  if (idx >= session.length) { if (session.length) showResult(); return; }
+  const snap = {
+    mode,
+    session: session.map(toSavedWord),
+    missed: missed.map(toSavedWord),
+    idx, correct, wrong,
+    unit: document.getElementById('unit-filter').value,
+    dir:  document.getElementById('dir-filter').value,
+    order: document.getElementById('order-filter').value,
+    flipped: (mode === 'flash' || mode === 'wrong') && flipped && !pendingNext,
+    spell: mode === 'spell' && !spellAnswered ? {
+      value: document.getElementById('spell-input').value,
+      hintLevel: spellHintLevel,
+      retry: spellIsRetry
+    } : null,
+    savedAt: Date.now()
+  };
+  if (!saveSession(currentDeckName, snap)) {
+    alert('途中経過をブラウザに保存できませんでした。');
+    return;
+  }
+  stopTimer();
+  openDeck(currentDeckName); // 再開カードを更新して選択画面へ
+}
+
+function resumeSession() {
+  const snap = getSavedSession(currentDeckName);
+  if (!snap) return;
+  resumedSavedAt = snap.savedAt;
+
+  // UIのフィルターを復元
+  const sel = document.getElementById('unit-filter');
+  fillUnitSelect(sel);
+  sel.value = snap.unit || '';
+  document.getElementById('dir-filter').value = snap.dir || 'en-ja';
+  document.getElementById('order-filter').value = snap.order || 'seq';
+
+  document.getElementById('test-title').textContent = currentDeckName;
+  showPage('page-test');
+
+  // 状態を直接復元（session は単語オブジェクトに戻す）
+  stopTimer();
+  mode = snap.mode;
+  session = fromSavedWords(snap.session, snap.mode);
+  missed = fromSavedWords(snap.missed, snap.mode);
+  idx = snap.idx;
+  correct = snap.correct;
+  wrong = snap.wrong;
+
+  setModeUI(mode);
+  updateStats();
+  flipped = false;
+  showCurrent();
+  if (cur() && snap.flipped && (mode === 'flash' || mode === 'wrong')) flipCard();
+  if (cur() && mode === 'spell' && snap.spell) {
+    const draft = snap.spell;
+    document.getElementById('spell-input').value = draft.value;
+    spellHintLevel = draft.hintLevel;
+    spellIsRetry = draft.retry;
+    document.getElementById('spell-hint').textContent = buildHint(spellWord, spellHintLevel);
+  }
+}
+
+function discardSavedSession() {
+  clearSavedSession(currentDeckName);
+  openDeck(currentDeckName);
+}
+
+// フィルター変更時は現在のモードでセッションをやり直す
+document.getElementById('unit-filter').addEventListener('change', () => setMode(mode));
+document.getElementById('order-filter').addEventListener('change', () => setMode(mode));
+// 方向の変更は進捗を保ったまま、表示中の問題だけ描き直す
+document.getElementById('dir-filter').addEventListener('change', () => {
+  if (mode === 'timer') showTimerCard();
+  else if (mode === 'flash' || mode === 'quiz') { stopTimer(); showCard(); }
+});
+
+function updateStats() {
+  document.getElementById('stat-correct').textContent = '✓ ' + correct;
+  document.getElementById('stat-wrong').textContent = '✗ ' + wrong;
+  const pct = session.length ? Math.round(idx / session.length * 100) : 0;
+  document.getElementById('progress-fill').style.width = pct + '%';
+  document.getElementById('progress-label').textContent = idx + ' / ' + session.length;
+}
+
+function cur() { return session[idx] || null; }
+function front(w) { return document.getElementById('dir-filter').value === 'en-ja' ? w.en : w.ja; }
+function back(w)  { return document.getElementById('dir-filter').value === 'en-ja' ? w.ja : w.en; }
+
+function showCard() {
+  const w = cur();
+  if (!w) {
+    flipped = false; document.getElementById('flash-card').classList.remove('flipped');
+    updateStats(); showResult(); return;
+  }
+  if (mode === 'flash') showFlash(w); else showQuiz(w);
+  updateStats();
+}
+
+/* ---- 正解・不正解の記録（全モード共通） ---- */
+function recordCorrect(w) {
+  if (!w) return;
+  mastered[w.en] = true; saveMastered(currentDeckName, mastered);
+  // 苦手リストから削除（連続2回正解で解除）
+  if (wrongWords[w.en]) {
+    wrongWords[w.en].streak = (wrongWords[w.en].streak || 0) + 1;
+    if (wrongWords[w.en].streak >= 2) { delete wrongWords[w.en]; }
+    saveWrongWords(currentDeckName, wrongWords);
+  }
+}
+function recordWrong(w) {
+  if (!w) return;
+  if (!missed.includes(w)) missed.push(w);
+  wrongWords[w.en] = { ja: w.ja, unit: w.unit, streak: 0, count: (wrongWords[w.en]?.count || 0) + 1 };
+  saveWrongWords(currentDeckName, wrongWords);
+}
+
+/* ---- フラッシュ ---- */
+function showFlash(w) {
+  const card = document.getElementById('flash-card');
+  const doSet = () => {
+    flipped = false;
+    card.classList.remove('flipped');
+    document.getElementById('flash-front').textContent = front(w);
+    document.getElementById('flash-back').textContent = back(w);
+    document.getElementById('flash-unit').textContent = w.unit;
+    // 🔊は英語が書かれている面にだけ出す
+    const enFront = document.getElementById('dir-filter').value === 'en-ja';
+    setSpeak('speak-front', enFront ? w.en : '');
+    setSpeak('speak-back', enFront ? '' : w.en);
+  };
+  if (flipped) {
+    // 一瞬テキストを空にしてからアニメーション→セット
+    document.getElementById('flash-front').textContent = '';
+    document.getElementById('flash-back').textContent = '';
+    card.classList.remove('flipped');
+    scheduleNext(doSet, 460);
+  } else {
+    doSet();
+  }
+}
+function flipCard() { if (!cur() || pendingNext) return; flipped = !flipped; document.getElementById('flash-card').classList.toggle('flipped', flipped); }
+function markAnswer(ok) {
+  if (pendingNext) return;
+  const w = session[idx];
+  if (!w) return; // 完了後は何もしない
+  if (ok) { correct++; recordCorrect(w); }
+  else    { wrong++;   recordWrong(w); }
+  idx++;
+  if (mode === 'wrong') showWrongCard(); else showCard();
+}
+function skipCard() { if (!cur() || pendingNext) return; idx++; if (mode === 'wrong') showWrongCard(); else showCard(); }
+
+/* ---- クイズ ---- */
+// 正解 + 重複しないダミー3つをシャッフルして返す
+function buildOptions(ans) {
+  const pool = [...new Set(allWords.map(back))].filter(v => v !== ans)
+    .sort(() => Math.random() - 0.5).slice(0, 3);
+  return [...pool, ans].sort(() => Math.random() - 0.5);
+}
+function showQuiz(w) {
+  quizAnswered = false;
+  document.getElementById('quiz-question').textContent = front(w);
+  document.getElementById('quiz-unit-tag').textContent = w.unit;
+  document.getElementById('quiz-feedback').textContent = '';
+  setSpeak('speak-quiz', document.getElementById('dir-filter').value === 'en-ja' ? w.en : '');
+  const ans = back(w);
+  const opts = buildOptions(ans);
+  document.getElementById('quiz-options').innerHTML = opts.map((o, i) =>
+    `<button class="option" data-val="${esc(o)}" onclick="answerQuiz(this)"><span style="font-size:11px;color:var(--text3);margin-right:4px;">${i+1}</span>${esc(o)}</button>`
+  ).join('');
+  document.getElementById('quiz-options').dataset.answer = ans;
+}
+
+function answerQuiz(btn) {
+  if (quizAnswered) return;
+  quizAnswered = true;
+  const ans = document.getElementById('quiz-options').dataset.answer;
+  const chosen = btn.dataset.val;
+  const currentW = session[idx];
+  document.querySelectorAll('.option').forEach(b => { if (b.dataset.val === ans) b.classList.add('correct'); });
+  const fb = document.getElementById('quiz-feedback');
+  if (chosen === ans) {
+    correct++; recordCorrect(currentW);
+    fb.textContent = '✓ 正解！'; fb.style.color = 'var(--accent)';
+  }
+  else {
+    btn.classList.add('wrong'); wrong++; recordWrong(currentW);
+    fb.style.color = 'var(--text2)';
+  }
+  idx++; updateStats();
+  // 正解は自動で次へ。不正解は正しい答えを確認できるよう「次へ」を押すまで待つ
+  if (chosen === ans) scheduleNext(showCard, 1200);
+  else waitForNext(fb, '✗ 不正解', showCard);
+}
+
+// 不正解のとき、フィードバック欄に「次へ」ボタンを出して待つ（Enter / Space でも進める）
+let awaitNext = null;
+function waitForNext(fb, msg, fn) {
+  fb.innerHTML = `${esc(msg)}<button class="next-btn" onclick="goNext()">次へ →</button>`;
+  awaitNext = fn;
+  if (document.activeElement.closest('.option')) fb.querySelector('.next-btn').focus();
+}
+function goNext() {
+  const fn = awaitNext;
+  awaitNext = null;
+  if (fn) fn();
+}
+
+/* ---- モード ---- */
+// モードに合わせて画面の表示・非表示を切り替える（結果画面は閉じる）
+function setModeUI(m) {
+  document.getElementById('timeout-overlay').style.display = 'none';
+  ['flash','quiz','timer','spell','wrong','list'].forEach(id => {
+    document.getElementById('tab-'+id).classList.toggle('active', m === id);
+  });
+  // wrong モードはフラッシュカードのUIを流用
+  document.getElementById('mode-flash').style.display = (m === 'flash' || m === 'wrong') ? 'block' : 'none';
+  ['quiz','timer','spell','list'].forEach(id => {
+    document.getElementById('mode-'+id).style.display = m === id ? 'block' : 'none';
+  });
+  const testOnly = m !== 'list';
+  document.getElementById('progress-wrap').style.display = testOnly ? 'block' : 'none';
+  document.getElementById('test-filters').style.display = (testOnly && m !== 'wrong') ? '' : 'none';
+  document.getElementById('result-panel').style.display = 'none';
+  document.getElementById('test-controls').style.display = testOnly ? '' : 'none';
+  document.getElementById('test-mode-label').textContent = MODE_LABELS[m];
+}
+
+function setMode(m) {
+  stopTimer();
+  resumedSavedAt = null;
+  flipped = false;
+  mode = m;
+  setModeUI(m);
+  if (m === 'list') renderList();
+  else if (m === 'spell') startSpellSession();
+  else if (m === 'timer') startTimerSession();
+  else if (m === 'wrong') startWrongSession();
+  else startSession();
+}
+
+/* ---- 苦手単語モード ---- */
+function startWrongSession() {
+  const wwKeys = Object.keys(wrongWords);
+  if (!wwKeys.length) {
+    document.getElementById('flash-front').textContent = '苦手単語がありません 🎉';
+    document.getElementById('flash-back').textContent = '他のモードで練習しましょう';
+    document.getElementById('flash-unit').textContent = '';
+    document.getElementById('flash-card').classList.remove('flipped');
+    flipped = false;
+    setSpeak('speak-front', ''); setSpeak('speak-back', '');
+    session = []; idx = 0; correct = 0; wrong = 0; missed = [];
+    updateStats(); return;
+  }
+  // 不正解回数が多い順にソート、最大50件
+  session = wwKeys
+    .sort((a, b) => (wrongWords[b].count || 1) - (wrongWords[a].count || 1))
+    .slice(0, 50)
+    .map(en => ({ en, ja: wrongWords[en].ja, unit: wrongWords[en].unit }));
+  idx = 0; correct = 0; wrong = 0; missed = [];
+  updateStats(); showWrongCard();
+}
+
+function showWrongCard() {
+  const w = cur();
+  if (!w) { flipped = false; document.getElementById('flash-card').classList.remove('flipped'); updateStats(); showResult(); return; }
+  const card = document.getElementById('flash-card');
+  const doSet = () => {
+    flipped = false;
+    card.classList.remove('flipped');
+    document.getElementById('flash-front').textContent = w.en;
+    document.getElementById('flash-back').textContent = w.ja;
+    document.getElementById('flash-unit').textContent = w.unit + ' · 不正解 ' + (wrongWords[w.en]?.count || 1) + '回';
+    setSpeak('speak-front', w.en); setSpeak('speak-back', '');
+    updateStats();
+  };
+  if (flipped) {
+    document.getElementById('flash-front').textContent = '';
+    document.getElementById('flash-back').textContent = '';
+    card.classList.remove('flipped');
+    scheduleNext(doSet, 460);
+  } else {
+    doSet();
+  }
+}
+
+function renderList() {
+  const unit = document.getElementById('unit-filter').value;
+  const q = document.getElementById('list-search').value.trim().toLowerCase();
+  const masteredOnly = document.getElementById('list-mastered-only').checked;
+  let words = unit ? allWords.filter(w => w.unit === unit) : [...allWords];
+  if (q) words = words.filter(w => w.en.toLowerCase().includes(q) || w.ja.includes(q));
+  if (masteredOnly) words = words.filter(w => !mastered[w.en]);
+  document.getElementById('list-count').textContent = `${words.length}件`;
+  document.getElementById('list-body').innerHTML = words.map(w => {
+    const dot = mastered[w.en] ? '<span class="mastered-dot" title="習得済み"></span>' : '';
+    const wc = wrongWords[w.en]?.count || 0;
+    const wcStr = wc > 0 ? `<span style="color:var(--text2);font-size:12px;">✗ ${wc}</span>` : '<span style="color:var(--text3);font-size:12px;">—</span>';
+    return `<tr>
+      <td class="word-en">${dot}${esc(w.en)}${speakBtn(w.en)}</td>
+      <td class="word-ja">${esc(w.ja)}</td>
+      <td class="word-unit-col">${esc(w.unit)}</td>
+      <td style="text-align:center;">${wcStr}</td>
+    </tr>`;
+  }).join('');
+}
+
+/* ---- タイムアタック ---- */
+const TIMER_SEC = 5;
+const CIRCUMFERENCE = 213.6;
+let timerInterval = null, timerRemain = TIMER_SEC, timerAnswered = false;
+
+// 回答後の「次の問題へ」は1つだけ予約し、モード切替・戻る時に取り消す
+let pendingNext = null;
+function scheduleNext(fn, ms) {
+  clearTimeout(pendingNext);
+  pendingNext = setTimeout(() => { pendingNext = null; fn(); }, ms);
+}
+
+function stopTimer() {
+  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+  if (pendingNext) { clearTimeout(pendingNext); pendingNext = null; }
+  awaitNext = null;
+}
+
+function startTimerSession() {
+  stopTimer();
+  session = getFiltered(); idx = 0; correct = 0; wrong = 0; missed = [];
+  updateStats(); showTimerCard();
+}
+
+function showTimerCard() {
+  stopTimer();
+  const w = cur();
+  if (!w) { updateStats(); showResult(); return; }
+  timerAnswered = false;
+  document.getElementById('timer-question').textContent = front(w);
+  setSpeak('speak-timer', document.getElementById('dir-filter').value === 'en-ja' ? w.en : '');
+  document.getElementById('timer-unit-tag').textContent = w.unit;
+  document.getElementById('timer-feedback').textContent = '';
+
+  const ans = back(w);
+  const opts = buildOptions(ans);
+  document.getElementById('timer-options').innerHTML = opts.map((o, i) =>
+    `<button class="option" data-val="${esc(o)}" onclick="answerTimer(this)"><span style="font-size:11px;color:var(--text3);margin-right:4px;">${i+1}</span>${esc(o)}</button>`
+  ).join('');
+  document.getElementById('timer-options').dataset.answer = ans;
+
+  timerRemain = TIMER_SEC;
+  updateTimerRing(TIMER_SEC);
+  timerInterval = setInterval(() => {
+    timerRemain -= 0.1;
+    updateTimerRing(timerRemain);
+    if (timerRemain <= 0) { stopTimer(); if (!timerAnswered) timeoutTimer(w, ans); }
+  }, 100);
+}
+
+function updateTimerRing(t) {
+  const ratio = Math.max(0, t / TIMER_SEC);
+  const bar = document.getElementById('timer-bar');
+  bar.style.strokeDashoffset = CIRCUMFERENCE * (1 - ratio);
+  document.getElementById('timer-label').textContent = Math.ceil(Math.max(0, t));
+}
+
+function answerTimer(btn) {
+  if (timerAnswered) return;
+  timerAnswered = true; stopTimer();
+  const ans = document.getElementById('timer-options').dataset.answer;
+  const chosen = btn.dataset.val;
+  const currentW = session[idx];
+  document.querySelectorAll('#timer-options .option').forEach(b => { if (b.dataset.val === ans) b.classList.add('correct'); });
+  const fb = document.getElementById('timer-feedback');
+  if (chosen === ans) {
+    correct++; recordCorrect(currentW);
+    fb.textContent = '✓ 正解！'; fb.style.color = 'var(--accent)';
+  } else {
+    btn.classList.add('wrong'); wrong++; recordWrong(currentW);
+    fb.style.color = 'var(--text2)';
+  }
+  idx++; updateStats();
+  // 正解は自動で次へ。不正解は「次へ」を押すまで待つ（タイマーは止まっている）
+  if (chosen === ans) scheduleNext(showTimerCard, 1000);
+  else waitForNext(fb, '✗ 不正解', showTimerCard);
+}
+
+function timeoutTimer(w, ans) {
+  if (mode !== 'timer') return;  // タイマーモード以外では発火しない
+  wrong++; recordWrong(w);
+  idx++; updateStats();
+  document.getElementById('timeout-word').textContent = front(w);
+  document.getElementById('timeout-answer').textContent = '正解: ' + ans;
+  const overlay = document.getElementById('timeout-overlay');
+  overlay.style.display = 'flex';
+  overlay.querySelector('button').focus();
+}
+
+function dismissTimeout() {
+  document.getElementById('timeout-overlay').style.display = 'none';
+  showTimerCard();
+}
+
+/* ---- 綴り入力 ---- */
+let spellHintLevel = 0, spellWord = '', spellAnswered = false, spellIsRetry = false;
+
+function startSpellSession() {
+  session = getFiltered(); idx = 0; correct = 0; wrong = 0; missed = [];
+  updateStats(); showSpellCard();
+}
+
+function buildHint(word, level) {
+  const len = word.length;
+  if (level === 0) return word[0] + ' ' + '_ '.repeat(len - 1).trim();
+  if (level === 1) {
+    const shown = Math.ceil(len / 3);
+    return word.slice(0, shown).split('').join(' ') + ' ' + '_ '.repeat(len - shown).trim();
+  }
+  if (level === 2) {
+    const mid = len > 2 ? '_ '.repeat(len - 2).trim() + ' ' : '';
+    return word[0] + ' ' + mid + (len > 1 ? word[len - 1] : '');
+  }
+  return word.split('').join(' ');
+}
+
+function showSpellCard() {
+  spellAnswered = false; spellHintLevel = 0; spellIsRetry = false;
+  document.getElementById('spell-retry-btn').style.display = 'none';
+  document.getElementById('spell-check-btn').style.display = '';
+  setSpeak('speak-spell', '');
+  const w = cur();
+  if (!w) { updateStats(); showResult(); return; }
+  spellWord = w.en;
+  document.getElementById('spell-question').textContent = w.ja;
+  document.getElementById('spell-unit-tag').textContent = w.unit;
+  document.getElementById('spell-hint').textContent = buildHint(spellWord, 0);
+  const inp = document.getElementById('spell-input');
+  inp.value = ''; inp.className = 'spell-input';
+  document.getElementById('spell-feedback').textContent = '';
+  updateStats();
+  setTimeout(() => inp.focus(), 50);
+}
+
+function revealMoreHint() {
+  if (spellAnswered) return;
+  spellHintLevel = Math.min(spellHintLevel + 1, 3);
+  document.getElementById('spell-hint').textContent = buildHint(spellWord, spellHintLevel);
+}
+
+function onSpellInput() {
+  if (spellAnswered) return;
+  const inp = document.getElementById('spell-input');
+  if (inp.value.toLowerCase().trim() === spellWord.toLowerCase()) {
+    spellAnswered = true;
+    inp.className = 'spell-input correct-anim';
+    if (!spellIsRetry) {
+      // 初回正解のみ correct に加算・習得済みにする
+      correct++; recordCorrect(session[idx]);
+    }
+    spellIsRetry = false;
+    document.getElementById('spell-retry-btn').style.display = 'none';
+    document.getElementById('spell-check-btn').style.display = 'none';
+    setSpeak('speak-spell', spellWord);
+    const fb = document.getElementById('spell-feedback');
+    fb.textContent = '✓ 正解！';
+    fb.style.color = 'var(--accent)';
+    document.getElementById('spell-hint').textContent = spellWord;
+    idx++; updateStats();
+    scheduleNext(showSpellCard, 900);
+  }
+}
+
+function onSpellKey(e) {
+  if (e.key !== 'Enter' || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  if (document.getElementById('spell-retry-btn').style.display !== 'none') {
+    if (e.shiftKey) skipSpell();
+    else retrySpell();
+  } else if (!e.shiftKey) {
+    checkSpell();
+  }
+}
+
+// 答え合わせ（Enter キーまたは「答え合わせ」ボタン）
+function checkSpell() {
+  if (spellAnswered || !cur()) return;
+  const typed = document.getElementById('spell-input').value.toLowerCase().trim();
+  if (!typed) return;
+  if (typed === spellWord.toLowerCase()) { onSpellInput(); return; }
+  // 不正解確定
+  spellAnswered = true;
+  const inp = document.getElementById('spell-input');
+  inp.className = 'spell-input wrong-anim';
+  if (!spellIsRetry) { wrong++; recordWrong(session[idx]); }
+  spellIsRetry = false;
+  const fb = document.getElementById('spell-feedback');
+  fb.textContent = `✗ 正解: ${spellWord}（Enter でもう一度、Shift＋Enter で次へ）`;
+  fb.style.color = 'var(--text2)';
+  document.getElementById('spell-hint').textContent = spellWord;
+  // idx は進めて、「もう一度」ボタンを表示（押すと idx を戻して再挑戦）
+  idx++; updateStats();
+  document.getElementById('spell-retry-btn').style.display = '';
+  document.getElementById('spell-check-btn').style.display = 'none';
+  setSpeak('speak-spell', spellWord);
+  inp.focus();
+}
+
+function retrySpell() {
+  // 同じ単語をもう一度（idx を戻して再表示、ただし wrong カウントは加算しない）
+  idx--;
+  spellAnswered = false;
+  spellHintLevel = 0;
+  const w = cur();
+  if (!w) { idx++; showSpellCard(); return; }
+  spellWord = w.en;
+  document.getElementById('spell-question').textContent = w.ja;
+  document.getElementById('spell-unit-tag').textContent = w.unit;
+  document.getElementById('spell-hint').textContent = buildHint(spellWord, 0);
+  const inp = document.getElementById('spell-input');
+  inp.value = ''; inp.className = 'spell-input';
+  document.getElementById('spell-feedback').textContent = '';
+  document.getElementById('spell-retry-btn').style.display = 'none';
+  document.getElementById('spell-check-btn').style.display = '';
+  setSpeak('speak-spell', '');
+  // 再挑戦で正解しても correct には加算しないフラグ
+  spellIsRetry = true;
+  updateStats();
+  inp.focus();
+}
+
+function skipSpell() {
+  stopTimer();
+  if (!spellAnswered) {
+    if (!cur()) return; // 完了後は何もしない
+    if (!missed.includes(cur())) missed.push(cur()); // 結果画面の「間違えた単語」に含める
+    if (!spellIsRetry) wrong++;
+    idx++; updateStats();
+  }
+  showSpellCard();
+}
+
+renderDecks();
+
+// まだデッキがないときは、ファイル形式の説明を開いておく
+document.getElementById('format-help').open = !Object.keys(store()).length;
+
+/* ---- フラッシュカードのスワイプ（右: 正解 / 左: 不正解） ---- */
+(function() {
+  const wrap = document.querySelector('#mode-flash .card-wrap');
+  const THRESHOLD = 70;
+  let sx = 0, sy = 0, dx = 0, tracking = false;
+  const reset = () => {
+    wrap.style.transition = 'transform 0.2s';
+    wrap.style.transform = '';
+    wrap.dataset.swipe = '';
+  };
+  wrap.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || !cur()) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; tracking = true;
+    wrap.style.transition = 'none';
+  }, { passive: true });
+  wrap.addEventListener('touchmove', e => {
+    if (!tracking) return;
+    dx = e.touches[0].clientX - sx;
+    const dy = e.touches[0].clientY - sy;
+    // 縦方向の動きが大きいときはスクロールとみなしてやめる
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dx) < 10) { tracking = false; reset(); return; }
+    wrap.style.transform = `translateX(${dx}px) rotate(${dx / 25}deg)`;
+    wrap.dataset.swipe = dx > THRESHOLD ? 'ok' : dx < -THRESHOLD ? 'ng' : '';
+  }, { passive: true });
+  const end = () => {
+    if (!tracking) return;
+    tracking = false;
+    reset();
+    if (Math.abs(dx) > THRESHOLD && cur()) markAnswer(dx > 0);
+  };
+  wrap.addEventListener('touchend', end);
+  wrap.addEventListener('touchcancel', () => { tracking = false; reset(); });
+})();
+
+/* ---- キーボードショートカット ---- */
+document.addEventListener('keydown', e => {
+  if (!document.getElementById('page-test').classList.contains('active') || e.isComposing) return;
+  const saveButton = document.getElementById('save-quit-btn');
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyS' && saveButton.getClientRects().length) {
+    e.preventDefault();
+    if (!e.repeat) saveAndQuit();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (document.getElementById('result-panel').style.display === 'block') return;
+  if (e.target.closest?.('input, textarea, select, button, summary, a')) return;
+
+  // タイムアウトオーバーレイ中
+  if (document.getElementById('timeout-overlay').style.display !== 'none') {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); dismissTimeout(); }
+    return;
+  }
+
+  if ((mode === 'flash' || mode === 'wrong') && cur()) {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flipCard(); }
+    if (e.key === 'ArrowRight' || e.key === 'o') { e.preventDefault(); markAnswer(true); }
+    if (e.key === 'ArrowLeft'  || e.key === 'x') { e.preventDefault(); markAnswer(false); }
+    if (e.key === 'ArrowDown'  || e.key === 's') { e.preventDefault(); skipCard(); }
+  }
+  if ((mode === 'quiz' || mode === 'timer') && awaitNext) {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); goNext(); }
+    return;
+  }
+  if (mode === 'quiz' || mode === 'timer') {
+    const sel = mode === 'quiz' ? '#quiz-options .option' : '#timer-options .option';
+    const opts = document.querySelectorAll(sel);
+    if (e.key === '1' && opts[0]) opts[0].click();
+    if (e.key === '2' && opts[1]) opts[1].click();
+    if (e.key === '3' && opts[2]) opts[2].click();
+    if (e.key === '4' && opts[3]) opts[3].click();
+  }
+  if (mode === 'spell') {
+    if (e.key === 'h' && document.activeElement !== document.getElementById('spell-input')) revealMoreHint();
+  }
+});
+</script>
+</body>
+</html>
