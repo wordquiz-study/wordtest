@@ -517,7 +517,7 @@ function saveSession(name, snap) { const s = store(); if (s[name]) { s[name].sav
 function clearSavedSession(name) { const s = store(); if (s[name]) { delete s[name].savedSession; saveStore(s); } }
 
 /* ---- テーマ（自動 → ライト → ダーク の順に切り替え） ---- */
-const THEMES = { auto: '🌓 自動', light: '☀️ ライト', dark: '🌙 ダーク' };
+const THEMES = { auto: '自動', light: 'ライト', dark: 'ダーク' };
 function currentTheme() { return document.documentElement.dataset.theme || 'auto'; }
 function applyTheme(t) {
   if (t === 'auto') delete document.documentElement.dataset.theme;
